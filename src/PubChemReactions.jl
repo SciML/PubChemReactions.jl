@@ -1,7 +1,13 @@
 module PubChemReactions
 
-import CSV, Cascadia, Catalyst, Downloads, Graphs, Gumbo, HTTP, ImageIO, JSON3,
-    PeriodicTable, Plots, SymbolicIndexingInterface, Symbolics, SymbolicUtils, URIs
+# Load order matters for `using PubChemReactions` latency: Catalyst (and with it
+# ModelingToolkitBase) must be imported before Gumbo/Cascadia/CSV. Gumbo defines
+# `hash(::Gumbo.HTMLText)`, which invalidates code that ModelingToolkitBase's
+# `MTKDynamicQuantitiesExt.__init__` would otherwise run precompiled; loaded first, that
+# `__init__` recompiled for about 7 s on every `using`.
+import Catalyst, Symbolics, SymbolicUtils, SymbolicIndexingInterface
+import CSV, Cascadia, Downloads, Graphs, Gumbo, HTTP, ImageIO, JSON3, PeriodicTable,
+    Plots, URIs
 using Cascadia: Selector
 using Catalyst: Reaction, ReactionSystem, reactions
 using DataFrames: DataFrame
