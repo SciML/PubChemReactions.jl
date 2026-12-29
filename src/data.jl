@@ -1,5 +1,5 @@
 """
-    pubchem_get(url; kwargs...)
+    pubchem_get(url; delays = ExponentialBackOff(; n = 6, first_delay = 2.0, max_delay = 60.0), kwargs...)
 
 Perform a GET request to PubChem/Rhea that survives transient failures.
 
@@ -7,7 +7,10 @@ HTTP.jl's built-in retries back off for at most a few hundred milliseconds, whic
 far shorter than PubChem's throttling window (it answers `503` while overloaded), and
 by default a stalled connection is never timed out. Requests therefore carry
 connect/read-idle timeouts and are retried with a multi-second exponential backoff on
-any failure except a definitive (non-`408`/`429`) `4xx` response.
+any failure except a definitive `4xx` response (`408`/`429` and — since NCBI can also
+transiently answer `404` for records that exist — `404` are retried within the same
+bounded budget, after which the error is rethrown so genuinely missing records still
+error).
 
 `protocol = :h1` avoids HTTP.jl's HTTP/2 client, whose receive flow-control
 accounting is buggy at this package's compat floor: HTTP 2.3.1 (and through
@@ -17,15 +20,19 @@ one throttle-induced mid-body failure permanently stalls every later request
 on the pooled connection (JuliaWeb/HTTP.jl#1371). These calls are sequential
 REST GETs, where HTTP/2 multiplexing gains nothing anyway.
 """
-function pubchem_get(url; kwargs...)
+function pubchem_get(url; delays = ExponentialBackOff(; n = 6, first_delay = 2.0, max_delay = 60.0), kwargs...)
     get_once = () -> HTTP.request("GET", url; connect_timeout = 30, read_idle_timeout = 120, protocol = :h1, kwargs...)
-    delays = ExponentialBackOff(; n = 6, first_delay = 2.0, max_delay = 60.0)
     return retry(get_once; delays, check = (_, e) -> is_transient_http_failure(e))()
 end
 
 function is_transient_http_failure(e)
     e isa HTTP.StatusError || return true
-    return e.status >= 500 || e.status in (408, 429)
+    # NCBI's PUG endpoints can answer 404 for records that exist (issue #93: the
+    # downgrade lane got a 404 for CID 5461108, `Atp(4-)`, on the first compound
+    # fetch while the same commit's CI lane fetched it fine), so 404 is retried
+    # within the bounded budget rather than treated as definitive. A genuinely
+    # missing record still errors once the budget is exhausted.
+    return e.status >= 500 || e.status in (404, 408, 429)
 end
 
 pug_url_name(cname) = joinpath(PUG_URL, "compound/name/$(cname)/record/JSON")
