@@ -16,10 +16,27 @@ using Unitful, Plots
 # r4 = Reaction(k[5], [var"f1,6bp"], [gadp, dhap])
 # r5 = Reaction(k[6], [dhap], [gadp])
 
+# PubChem can answer 404 for a live compound (issue #93: CID 5461108, `Atp(4-)`,
+# on one CI lane while the same commit fetched it fine on another). Retry this
+# known pathway's live fetch on 404 only, at most twice, instead of widening
+# production `pubchem_get`: the generic 404 contract stays single-attempt
+# (see `test/http_retry.jl`), so a genuinely missing record still fails fast.
+function fetch_glycolysis_pathway(pid)
+    for attempt in 1:3
+        try
+            return PubChemReactions.pathway_json(pid), PubChemReactions.get_pathway(pid)
+        catch e
+            e isa PubChemReactions.HTTP.StatusError && e.status == 404 || rethrow()
+            attempt == 3 && rethrow()
+            sleep(2.0)
+        end
+    end
+    return
+end
+
 pid = "Reactome:R-HSA-70171"
-jrxns = PubChemReactions.pathway_json(pid)
+jrxns, all_rxns = fetch_glycolysis_pathway(pid)
 aligned = PubChemReactions.is_reacts_prods_cids_aligned.(jrxns)
-all_rxns = PubChemReactions.get_pathway(pid)
 
 # Positional indices into the PubChem pathway listing for the core glycolysis reactions
 # shown in Wikipedia's table. These have shifted over time as upstream data is updated;
